@@ -176,11 +176,12 @@ Docker/Podman 컨테이너. **이미지와 실행 구성** 을 옮겨 타깃에�
 3. **설정·데이터 복사** — 이미 복사된 디렉토리의 하위 경로는 중복 복사하지 않는다.
 4. **사용자·그룹 재생성** — 소스의 **UID/GID 를 보존** 해 동일 계정/그룹을 만든다(없을 때만).
 5. **환경변수 적용** — 앱에 필요한 변수(JAVA_HOME 등)를 `/etc/environment` 에 반영. 세션/런타임 전용 변수(USER·PATH·SYSTEMD_* 등)는 제외.
-6. **기동 메커니즘 재현** (기동 방식별 분기)
+6. **PID 파일 정리** - unit 의 `PIDFile` 과 `CATALINA_PID` 처럼 `_PID`·`PIDFILE`·`PID_FILE` 로 끝나는 환경변수가 가리키는 파일 중 복사한 경로 안에 있는 것을 타깃에서 지운다. 소스의 PID 가 적힌 채로 남으면 타깃에서 그 번호를 다른 프로세스가 쓰고 있을 때 Tomcat 의 `catalina.sh` 처럼 이미 실행 중이라며 기동을 거부한다.
+7. **기동 메커니즘 재현** (기동 방식별 분기)
    - **systemd 관리** → 원본 unit 파일을 동일 경로로 복사 후 daemon-reload·(원본이 enabled 면) enable·start.
    - **명령어 실행** → systemd unit 을 **합성**. Type 은 기동 방식이 확실한 `forking`(+PIDFile) 만 신뢰하고 그 외엔 `simple` 로 둔다. **nginx 처럼 자가 데몬화** 하는 바이너리는 `daemon off;` 로 foreground 고정.
    - **Wine 앱** → 타깃에 **Wine 런타임 설치** + bottle(WINEPREFIX) 복사 + 기동 시 `WINEPREFIX` 환경변수 주입.
-7. **기동·검증** — 서비스를 시작하고 `is-active` 로 정상 기동을 확인한다.
+8. **기동·검증** - 서비스를 시작하고 `is-active` 로 정상 기동을 확인한다.
 
 ---
 

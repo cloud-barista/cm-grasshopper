@@ -693,6 +693,63 @@ func synthesizeAndStartUnit(targetClient *ssh.Client, binary *softwaremodel.Bina
 	return reloadEnableStart(targetClient, unitName, true, migrationLogger)
 }
 
+// pidFileEnvKey reports whether an environment variable names a PID file, such
+// as Tomcat's CATALINA_PID.
+func pidFileEnvKey(key string) bool {
+	k := strings.ToUpper(strings.TrimSpace(key))
+	return strings.HasSuffix(k, "_PID") || strings.HasSuffix(k, "PIDFILE") || strings.HasSuffix(k, "PID_FILE")
+}
+
+// stalePIDFiles returns the PID files of the binary (the unit's PIDFile= and
+// PID file environment variables) that lie inside a path copied from the source.
+// Such a file holds a PID of the source host. On the target that PID may belong
+// to an unrelated process, and start scripts like Tomcat's catalina.sh then
+// refuse to start because they believe the service is already running.
+func stalePIDFiles(binary *softwaremodel.BinaryMigrationInfo, copied map[string]bool) []string {
+	candidates := []string{binary.PIDFile}
+	for _, env := range binary.Envs {
+		env = strings.TrimSpace(env)
+		idx := strings.Index(env, "=")
+		if idx <= 0 || !pidFileEnvKey(env[:idx]) {
+			continue
+		}
+		candidates = append(candidates, env[idx+1:])
+	}
+
+	seen := make(map[string]bool)
+	var files []string
+	for _, p := range candidates {
+		p = strings.TrimSpace(p)
+		if !strings.HasPrefix(p, "/") || strings.Contains(p, "'") {
+			continue
+		}
+		p = filepath.Clean(p)
+		if seen[p] {
+			continue
+		}
+		for cp := range copied {
+			if strings.HasPrefix(p, strings.TrimRight(cp, "/")+"/") {
+				seen[p] = true
+				files = append(files, p)
+				break
+			}
+		}
+	}
+	return files
+}
+
+// removeStalePIDFiles deletes on the target the PID files that stalePIDFiles
+// finds, before the service is started there. Failures are logged, not fatal.
+func removeStalePIDFiles(targetClient *ssh.Client, binary *softwaremodel.BinaryMigrationInfo, copied map[string]bool, migrationLogger *Logger) {
+	for _, f := range stalePIDFiles(binary, copied) {
+		if out, err := runSSHCommand(targetClient, fmt.Sprintf("rm -f -- '%s'", f)); err != nil {
+			migrationLogger.Printf(WARN, "Failed to remove PID file %s copied from the source: %s\n", f, out)
+			continue
+		}
+		migrationLogger.Printf(INFO, "Removed PID file %s copied from the source\n", f)
+	}
+}
+
 // startBinaryService reproduces the source's start mechanism on the target, based
 // on the launch provenance collected by cm-honeybee:
 //   - systemd-managed  -> copy the original unit file and start it
@@ -980,7 +1037,10 @@ func binaryMigrator(sourceClient, targetClient *ssh.Client, binary *softwaremode
 		migrationLogger.Printf(WARN, "Environment application issue for %s: %v\n", binary.Name, err)
 	}
 
-	// 7. Migrate the service definition and start the software.
+	// 7. Clear PID files that came along with the copied paths.
+	removeStalePIDFiles(targetClient, binary, copiedPaths, migrationLogger)
+
+	// 8. Migrate the service definition and start the software.
 	if err := startBinaryService(sourceClient, targetClient, binary, userInfo, migrationLogger); err != nil {
 		return fmt.Errorf("failed to start binary %s: %v", binary.Name, err)
 	}
