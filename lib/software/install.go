@@ -620,6 +620,18 @@ func MigrateSoftware(execution *Execution) {
 				", SourceConnectionInfoID="+execution.SourceConnectionInfoID+
 				"migrateSoftware: Repository migration completed successfully")
 		}
+
+		// Update the package index once before any package is installed, whether
+		// or not the repository migration succeeded.
+		skipped, err := updatePackageRepositories(execution.TargetClient, migrationLogger)
+		if len(skipped) > 0 {
+			migrationLogger.Printf(WARN, "Repository update completed with warnings: %d repositories skipped\n", len(skipped))
+		}
+		if err != nil {
+			migrationLogger.Printf(WARN, "Repository update failed: %v\n", err)
+		} else if len(skipped) == 0 {
+			migrationLogger.Printf(INFO, "Repository update completed\n")
+		}
 	}
 
 	// Start software migration in order. Each software is attempted up to

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/cloud-barista/cm-grasshopper/lib/config"
@@ -61,12 +63,7 @@ func MigrateRepositoryConfiguration(sourceClient *ssh.Client, targetClient *ssh.
 
 	migrationLogger.Printf(INFO, "Repository configuration deployment completed\n")
 
-	// Step 5: Update package repositories after migration
-	if err := updatePackageRepositories(targetClient, migrationLogger); err != nil {
-		migrationLogger.Printf(WARN, "Repository update failed but migration was successful: %v\n", err)
-	}
-
-	// Step 6: Cleanup
+	// Step 5: Cleanup
 	cleanupRemoteDir(sourceClient, sourceTmpDir, migrationLogger)
 	cleanupRemoteDir(targetClient, targetTmpDir, migrationLogger)
 
@@ -74,19 +71,86 @@ func MigrateRepositoryConfiguration(sourceClient *ssh.Client, targetClient *ssh.
 	return nil
 }
 
-func updatePackageRepositories(client *ssh.Client, migrationLogger *Logger) error {
+var (
+	aptGPGErrorRe  = regexp.MustCompile(`GPG error: (.+?) (?:InRelease|Release):`)
+	aptNotSignedRe = regexp.MustCompile(`The repository '(.+?) (?:InRelease|Release)' is not signed`)
+)
+
+// unverifiedAptRepos extracts the repositories whose signature apt could not
+// verify from the output of apt update. Each entry is "<URL> <suite>", in order
+// of first appearance and without duplicates.
+func unverifiedAptRepos(output string) []string {
+	var repos []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		for _, re := range []*regexp.Regexp{aptGPGErrorRe, aptNotSignedRe} {
+			m := re.FindStringSubmatch(line)
+			if m == nil {
+				continue
+			}
+			repo := strings.TrimSpace(m[1])
+			if repo != "" && !seen[repo] {
+				seen[repo] = true
+				repos = append(repos, repo)
+			}
+			break
+		}
+	}
+	return repos
+}
+
+// aptUpdateErrors returns the "E:" lines of apt update output that are not
+// signature failures (see unverifiedAptRepos): trimmed, in order, without
+// duplicates.
+func aptUpdateErrors(output string) []string {
+	var errs []string
+	seen := map[string]bool{}
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "E:") || aptNotSignedRe.MatchString(line) {
+			continue
+		}
+		if !seen[line] {
+			seen[line] = true
+			errs = append(errs, line)
+		}
+	}
+	return errs
+}
+
+// aptUpdateRetryDelays are the waits between attempts of the package index
+// update (3 attempts in total).
+var aptUpdateRetryDelays = []time.Duration{10 * time.Second, 20 * time.Second}
+
+// runUpdateCommand runs cmd once on the target in its own SSH session.
+func runUpdateCommand(client *ssh.Client, cmd string) ([]byte, error) {
+	session, err := client.NewSessionWithRetry()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create SSH session: %v", err)
+	}
+	defer func() {
+		_ = session.Close()
+	}()
+	return session.CombinedOutput(sudoWrapper(cmd, client.SSHTarget.Password))
+}
+
+// updatePackageRepositories refreshes the package index on the target. It
+// returns the repositories whose signature could not be verified; when those are
+// the only reason apt update failed, err is nil. Other failures are retried and,
+// if they persist, reported in err (together with any skipped repositories).
+func updatePackageRepositories(client *ssh.Client, migrationLogger *Logger) ([]string, error) {
 	migrationLogger.Printf(INFO, "Updating package repositories\n")
 
 	// Use existing getSystemType function
 	systemType, err := getSystemType(client, migrationLogger)
 	if err != nil {
-		return fmt.Errorf("failed to detect system type: %v", err)
+		return nil, fmt.Errorf("failed to detect system type: %v", err)
 	}
 
 	var updateCmd string
 	switch systemType {
 	case Debian:
-		updateCmd = "apt update"
+		updateCmd = "LC_ALL=C apt-get -o DPkg::Lock::Timeout=120 update"
 		migrationLogger.Printf(INFO, "Using APT package manager for Debian-based system\n")
 	case RHEL:
 		// Check if dnf is available first, fallback to yum
@@ -98,29 +162,54 @@ func updatePackageRepositories(client *ssh.Client, migrationLogger *Logger) erro
 			migrationLogger.Printf(INFO, "Using YUM package manager for RHEL-based system\n")
 		}
 	default:
-		return fmt.Errorf("unsupported system type: %v", systemType)
+		return nil, fmt.Errorf("unsupported system type: %v", systemType)
 	}
 
 	migrationLogger.Printf(INFO, "Executing repository update command: %s\n", updateCmd)
 
-	session, err := client.NewSessionWithRetry()
-	if err != nil {
-		return fmt.Errorf("failed to create SSH session: %v", err)
-	}
-	defer func() {
-		_ = session.Close()
-	}()
+	var (
+		repos     []string
+		otherErrs []string
+		cmdErr    error
+	)
+	attempts := len(aptUpdateRetryDelays) + 1
+	for attempt := 1; attempt <= attempts; attempt++ {
+		var output []byte
+		output, cmdErr = runUpdateCommand(client, updateCmd)
+		// The full output is logged once per attempt, at DEBUG only.
+		migrationLogger.Printf(DEBUG, "Repository update output: %s\n", string(output))
+		if cmdErr == nil {
+			repos, otherErrs = nil, nil
+			break
+		}
 
-	wrappedCmd := sudoWrapper(updateCmd, client.SSHTarget.Password)
-	output, err := session.CombinedOutput(wrappedCmd)
-	migrationLogger.Printf(DEBUG, "Repository update output: %s\n", string(output))
-	if err != nil {
-		migrationLogger.Printf(ERROR, "Repository update failed: %s\n", string(output))
-		return fmt.Errorf("repository update failed: %s", string(output))
+		repos, otherErrs = nil, nil
+		if systemType == Debian {
+			repos = unverifiedAptRepos(string(output))
+			otherErrs = aptUpdateErrors(string(output))
+			if len(repos) > 0 && len(otherErrs) == 0 {
+				break // signature-only failure will not heal by retrying
+			}
+		}
+		if attempt < attempts {
+			migrationLogger.Printf(WARN, "Repository update failed (attempt %d of %d), retrying\n", attempt, attempts)
+			time.Sleep(aptUpdateRetryDelays[attempt-1])
+		}
 	}
 
-	migrationLogger.Printf(INFO, "Package repositories updated successfully\n")
-	return nil
+	for _, repo := range repos {
+		migrationLogger.Printf(WARN, "Repository skipped: %s: signature could not be verified\n", repo)
+	}
+	if cmdErr != nil && (len(repos) == 0 || len(otherErrs) > 0) {
+		if len(otherErrs) > 0 {
+			return repos, fmt.Errorf("apt-get update failed: %s", strings.Join(otherErrs, "; "))
+		}
+		return repos, fmt.Errorf("repository update failed: %v", cmdErr)
+	}
+	if cmdErr == nil {
+		migrationLogger.Printf(INFO, "Package repositories updated successfully\n")
+	}
+	return repos, nil
 }
 
 func checkCommandExists(client *ssh.Client, command string) error {
