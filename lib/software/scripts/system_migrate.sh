@@ -125,7 +125,7 @@ collect_debian_config() {
     # Collect trusted GPG keys
     echo "Collecting trusted keys from $GPG_TRUSTED_DIR..."
     if [ -d "$GPG_TRUSTED_DIR" ]; then
-        find "$GPG_TRUSTED_DIR" -name "*.gpg" -type f | while read -r keyfile; do
+        find "$GPG_TRUSTED_DIR" \( -name "*.gpg" -o -name "*.asc" \) -type f | while read -r keyfile; do
             if [ -f "$keyfile" ]; then
                 filename=$(basename "$keyfile")
                 cp "$keyfile" "$backup_dir/trusted/"
@@ -319,9 +319,14 @@ deploy_debian_config() {
     # Deploy trusted keys  
     if [ -d "$source_dir/trusted" ]; then
         echo "Deploying trusted keys..."
-        for keyfile in "$source_dir/trusted"/*.gpg; do
+        for keyfile in "$source_dir/trusted"/*; do
             if [ -f "$keyfile" ]; then
                 filename=$(basename "$keyfile")
+                # Skip if not a key file
+                case "$filename" in
+                    *.gpg|*.asc) ;;
+                    *) continue ;;
+                esac
                 
                 # Skip legacy trusted.gpg for now (needs special handling)
                 if [ "$filename" = "trusted.gpg" ]; then
@@ -336,8 +341,12 @@ deploy_debian_config() {
                 
                 existing_key_found=false
                 if [ -n "$new_fingerprint" ]; then
-                    for existing_key in "$GPG_TRUSTED_DIR"/*.gpg; do
+                    for existing_key in "$GPG_TRUSTED_DIR"/*; do
                         if [ -f "$existing_key" ]; then
+                            case "$(basename "$existing_key")" in
+                                *.gpg|*.asc) ;;
+                                *) continue ;;
+                            esac
                             existing_fingerprint=$(gpg --with-fingerprint --with-colons "$existing_key" 2>/dev/null | awk -F ':' '/fpr:/ { print $10; exit }')
                             if [ "$new_fingerprint" = "$existing_fingerprint" ]; then
                                 echo "  Key $filename already exists (fingerprint match): $(basename "$existing_key")"

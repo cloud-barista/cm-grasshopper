@@ -20,7 +20,8 @@
   apt:
     name: "{{ item }}"
     state: present
-    update_cache: true
+    # Package index is refreshed once by grasshopper (updatePackageRepositories) before this playbook runs; add_repo.yml is stripped at runtime.
+    update_cache: false
   loop: "{{ packages_to_install }}"
   when: ansible_facts['os_family'] == "Debian"
 
