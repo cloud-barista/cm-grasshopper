@@ -4,8 +4,8 @@ go 1.27.1
 
 require (
 	github.com/cloud-barista/cm-grasshopper/smdl v0.1.4
-	github.com/cloud-barista/cm-honeybee/agent v0.0.0-20261215105338-dacbb9b22c10
-	github.com/cloud-barista/cm-honeybee/server v0.0.0-20261215105338-dacbb9b22c10
+	github.com/cloud-barista/cm-honeybee/agent v0.0.0-20261218045859-b1d8103be633
+	github.com/cloud-barista/cm-honeybee/server v0.0.0-20261218045859-b1d8103be633
 	github.com/glebarez/sqlite v1.11.0
 	github.com/google/uuid v1.6.0
 	github.com/jollaman999/utils v1.0.10
