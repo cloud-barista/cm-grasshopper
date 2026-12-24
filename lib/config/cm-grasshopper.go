@@ -20,6 +20,13 @@ type cmGrasshopperConfig struct {
 		Listen struct {
 			Port string `yaml:"port"`
 		} `yaml:"listen"`
+		API struct {
+			Auth struct {
+				Enabled *bool `yaml:"enabled"`
+			} `yaml:"auth"`
+			Username string `yaml:"username"`
+			Password string `yaml:"password"`
+		} `yaml:"api"`
 		Software struct {
 			TempFolder string `yaml:"temp_folder"`
 			LogFolder  string `yaml:"log_folder"`
@@ -30,6 +37,8 @@ type cmGrasshopperConfig struct {
 		Honeybee struct {
 			ServerAddress string `yaml:"server_address"`
 			ServerPort    string `yaml:"server_port"`
+			Username      string `yaml:"username"`
+			Password      string `yaml:"password"`
 		} `yaml:"honeybee"`
 		Tumblebug struct {
 			ServerAddress string `yaml:"server_address"`
@@ -50,6 +59,14 @@ type cmGrasshopperConfig struct {
 var CMGrasshopperConfig cmGrasshopperConfig
 var cmGrasshopperConfigFile = "cm-grasshopper.yaml"
 
+// IsAPIAuthEnabled reports whether REST API Basic Auth is enabled (defaults to true when unset).
+func IsAPIAuthEnabled() bool {
+	if CMGrasshopperConfig.CMGrasshopper.API.Auth.Enabled == nil {
+		return true
+	}
+	return *CMGrasshopperConfig.CMGrasshopper.API.Auth.Enabled
+}
+
 func checkCMGrasshopperConfigFile() error {
 	if CMGrasshopperConfig.CMGrasshopper.Listen.Port == "" {
 		return errors.New("config error: cm-grasshopper.listen.port is empty")
@@ -57,6 +74,17 @@ func checkCMGrasshopperConfigFile() error {
 	port, err := strconv.Atoi(CMGrasshopperConfig.CMGrasshopper.Listen.Port)
 	if err != nil || port < 1 || port > 65535 {
 		return errors.New("config error: cm-grasshopper.listen.port has invalid value")
+	}
+
+	if IsAPIAuthEnabled() {
+		if CMGrasshopperConfig.CMGrasshopper.API.Username == "" {
+			return errors.New("config error: cm-grasshopper.api.username is empty " +
+				"(set it in the config file or via the GRASSHOPPER_API_USERNAME environment variable)")
+		}
+		if CMGrasshopperConfig.CMGrasshopper.API.Password == "" {
+			return errors.New("config error: cm-grasshopper.api.password is empty " +
+				"(set it in the config file or via the GRASSHOPPER_API_PASSWORD environment variable)")
+		}
 	}
 
 	if err := checkSoftwareMigrationConfig(); err != nil {
@@ -190,6 +218,23 @@ func readCMGrasshopperConfigFile() error {
 // credentials without editing the config file. A set variable wins over the file
 // value; an unset one leaves the file value in place.
 func applyEnvOverrides() {
+	if v := os.Getenv("GRASSHOPPER_API_AUTH_ENABLED"); v != "" {
+		if enabled, err := strconv.ParseBool(v); err == nil {
+			CMGrasshopperConfig.CMGrasshopper.API.Auth.Enabled = &enabled
+		}
+	}
+	if v := os.Getenv("GRASSHOPPER_API_USERNAME"); v != "" {
+		CMGrasshopperConfig.CMGrasshopper.API.Username = v
+	}
+	if v := os.Getenv("GRASSHOPPER_API_PASSWORD"); v != "" {
+		CMGrasshopperConfig.CMGrasshopper.API.Password = v
+	}
+	if v := os.Getenv("HONEYBEE_API_USERNAME"); v != "" {
+		CMGrasshopperConfig.CMGrasshopper.Honeybee.Username = v
+	}
+	if v := os.Getenv("HONEYBEE_API_PASSWORD"); v != "" {
+		CMGrasshopperConfig.CMGrasshopper.Honeybee.Password = v
+	}
 	if v := os.Getenv("TB_API_USERNAME"); v != "" {
 		CMGrasshopperConfig.CMGrasshopper.Tumblebug.Username = v
 	}

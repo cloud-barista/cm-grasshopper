@@ -383,9 +383,10 @@ func processSoftwareContainers(prevOrder *int, containers []softwaremodel.Contai
 }
 
 func MakeMigrationListRes(sourceSoftwareModel *softwaremodel.SourceSoftwareModel) (*softwaremodel.TargetSoftwareModel, error) {
-	data, err := common.GetHTTPRequest("http://"+config.CMGrasshopperConfig.CMGrasshopper.Honeybee.ServerAddress+
-		":"+config.CMGrasshopperConfig.CMGrasshopper.Honeybee.ServerPort+
-		"/honeybee/source_group/"+sourceSoftwareModel.SourceSoftwareModel.SourceGroupId+"/connection_info", "", "")
+	hb := config.CMGrasshopperConfig.CMGrasshopper.Honeybee
+	data, err := common.GetHTTPRequest("http://"+hb.ServerAddress+
+		":"+hb.ServerPort+
+		"/honeybee/source_group/"+sourceSoftwareModel.SourceSoftwareModel.SourceGroupId+"/connection_info", hb.Username, hb.Password)
 	if err != nil {
 		return nil, err
 	}

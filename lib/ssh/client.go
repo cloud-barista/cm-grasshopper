@@ -219,9 +219,10 @@ func NewSSHClient(connectionType ConnectionType, id string, nsID string, infraID
 			return nil, errors.New("id is required")
 		}
 
-		data, err := common.GetHTTPRequest("http://"+config.CMGrasshopperConfig.CMGrasshopper.Honeybee.ServerAddress+
-			":"+config.CMGrasshopperConfig.CMGrasshopper.Honeybee.ServerPort+
-			"/honeybee/connection_info/"+id, "", "")
+		hb := config.CMGrasshopperConfig.CMGrasshopper.Honeybee
+		data, err := common.GetHTTPRequest("http://"+hb.ServerAddress+
+			":"+hb.ServerPort+
+			"/honeybee/connection_info/"+id, hb.Username, hb.Password)
 		if err != nil {
 			return nil, err
 		}

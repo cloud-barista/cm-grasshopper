@@ -57,6 +57,7 @@ func TestDefaultS3Region(t *testing.T) {
 func TestValidateClusterAccess(t *testing.T) {
 	tb := &commonmodel.TumblebugK8sRef{NamespaceID: "mig01", K8sClusterID: "k8s-01"}
 	hb := &commonmodel.HoneybeeK8sRef{SourceGroupID: "sg-01", ConnectionID: "conn-cp"}
+	validKC := "apiVersion: v1\nkind: Config\n"
 
 	cases := []struct {
 		name    string
@@ -66,13 +67,13 @@ func TestValidateClusterAccess(t *testing.T) {
 		{"nil cluster", nil, "cluster access is required"},
 		{"no source", &commonmodel.ClusterAccess{}, "one of kubeconfig, tumblebug or honeybee cluster reference is required"},
 		{"blank kubeconfig only", &commonmodel.ClusterAccess{Kubeconfig: "   "}, "one of kubeconfig, tumblebug or honeybee cluster reference is required"},
-		{"kubeconfig only", &commonmodel.ClusterAccess{Kubeconfig: "apiVersion: v1"}, ""},
+		{"kubeconfig only", &commonmodel.ClusterAccess{Kubeconfig: validKC}, ""},
 		{"tumblebug only", &commonmodel.ClusterAccess{Tumblebug: tb}, ""},
-		{"kubeconfig with tumblebug stays accepted", &commonmodel.ClusterAccess{Kubeconfig: "apiVersion: v1", Tumblebug: tb}, ""},
+		{"kubeconfig with tumblebug stays accepted", &commonmodel.ClusterAccess{Kubeconfig: validKC, Tumblebug: tb}, ""},
 		{"tumblebug missing ids", &commonmodel.ClusterAccess{Tumblebug: &commonmodel.TumblebugK8sRef{NamespaceID: "mig01"}}, "tumblebug namespaceId and k8sClusterId are required"},
 		{"honeybee only", &commonmodel.ClusterAccess{Honeybee: hb}, ""},
 		{"honeybee without source group", &commonmodel.ClusterAccess{Honeybee: &commonmodel.HoneybeeK8sRef{ConnectionID: "conn-cp"}}, ""},
-		{"honeybee with kubeconfig", &commonmodel.ClusterAccess{Kubeconfig: "apiVersion: v1", Honeybee: hb}, "honeybee cluster reference cannot be combined with kubeconfig or tumblebug"},
+		{"honeybee with kubeconfig", &commonmodel.ClusterAccess{Kubeconfig: validKC, Honeybee: hb}, "honeybee cluster reference cannot be combined with kubeconfig or tumblebug"},
 		{"honeybee with tumblebug", &commonmodel.ClusterAccess{Tumblebug: tb, Honeybee: hb}, "honeybee cluster reference cannot be combined with kubeconfig or tumblebug"},
 		{"honeybee empty connectionId", &commonmodel.ClusterAccess{Honeybee: &commonmodel.HoneybeeK8sRef{SourceGroupID: "sg-01", ConnectionID: "  "}}, "honeybee connectionId is required"},
 	}
@@ -107,5 +108,118 @@ func TestResolveKubeconfig_DirectKubeconfigFirst(t *testing.T) {
 	}
 	if got != raw {
 		t.Fatalf("ResolveKubeconfig() = %q, want %q", got, raw)
+	}
+}
+
+func TestValidateUntrustedKubeconfig(t *testing.T) {
+	cases := []struct {
+		name    string
+		kc      string
+		wantErr bool
+	}{
+		{
+			name: "valid inline kubeconfig",
+			kc: `apiVersion: v1
+kind: Config
+clusters:
+- name: c1
+  cluster:
+    server: https://127.0.0.1:6443
+    certificate-authority-data: ZHVtbXk=
+users:
+- name: u1
+  user:
+    token: test-token
+contexts:
+- name: ctx
+  context:
+    cluster: c1
+    user: u1
+current-context: ctx
+`,
+			wantErr: false,
+		},
+		{
+			name: "reject exec plugin",
+			kc: `apiVersion: v1
+kind: Config
+users:
+- name: u1
+  user:
+    exec:
+      apiVersion: client.authentication.k8s.io/v1
+      command: /bin/sh
+`,
+			wantErr: true,
+		},
+		{
+			name: "reject auth-provider",
+			kc: `apiVersion: v1
+kind: Config
+users:
+- name: u1
+  user:
+    auth-provider:
+      name: gcp
+`,
+			wantErr: true,
+		},
+		{
+			name: "reject tokenFile",
+			kc: `apiVersion: v1
+kind: Config
+users:
+- name: u1
+  user:
+    tokenFile: /etc/passwd
+`,
+			wantErr: true,
+		},
+		{
+			name: "reject certificate-authority file",
+			kc: `apiVersion: v1
+kind: Config
+clusters:
+- name: c1
+  cluster:
+    server: https://127.0.0.1:6443
+    certificate-authority: /etc/ssl/ca.crt
+`,
+			wantErr: true,
+		},
+		{
+			name: "reject client-certificate file",
+			kc: `apiVersion: v1
+kind: Config
+users:
+- name: u1
+  user:
+    client-certificate: /etc/ssl/client.crt
+`,
+			wantErr: true,
+		},
+		{
+			name: "reject client-key file",
+			kc: `apiVersion: v1
+kind: Config
+users:
+- name: u1
+  user:
+    client-key: /etc/ssl/client.key
+`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateUntrustedKubeconfig(tc.kc)
+			if tc.wantErr && err == nil {
+				t.Fatalf("ValidateUntrustedKubeconfig() expected error, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("ValidateUntrustedKubeconfig() unexpected error: %v", err)
+			}
+		})
 	}
 }

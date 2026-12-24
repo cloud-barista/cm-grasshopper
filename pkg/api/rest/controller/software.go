@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/cloud-barista/cm-grasshopper/dao"
 	"github.com/cloud-barista/cm-grasshopper/lib/config"
@@ -112,13 +113,18 @@ func MigrateSoftware(c echo.Context) error {
 //	@Router			/software/migrate/log/{executionId} [get]
 func GetSoftwareMigrationLog(c echo.Context) error {
 	executionID := c.Param("executionId")
-	if executionID == "" {
-		return common.ReturnErrorMsg(c, "Please provide the executionId.")
+	if executionID == "" || strings.ContainsAny(executionID, `/\`) || strings.Contains(executionID, "..") {
+		return common.ReturnErrorMsg(c, "Invalid executionId.")
 	}
 
-	path, err := filepath.Abs(filepath.Join(config.CMGrasshopperConfig.CMGrasshopper.Software.LogFolder, executionID))
+	baseDir, err := filepath.Abs(config.CMGrasshopperConfig.CMGrasshopper.Software.LogFolder)
 	if err != nil {
 		return common.ReturnErrorMsg(c, err.Error())
+	}
+
+	path := filepath.Clean(filepath.Join(baseDir, executionID))
+	if !strings.HasPrefix(path, baseDir+string(os.PathSeparator)) {
+		return common.ReturnErrorMsg(c, "Invalid executionId.")
 	}
 
 	if _, err := os.Stat(path); os.IsNotExist(err) {

@@ -9,6 +9,7 @@ import (
 	"github.com/cloud-barista/cm-grasshopper/lib/k8s/honeybee"
 	"github.com/cloud-barista/cm-grasshopper/lib/k8s/tumblebug"
 	commonmodel "github.com/cloud-barista/cm-grasshopper/pkg/api/rest/model/common"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 // DefaultS3RegionName is the fallback SigV4 signing region. Stores that validate a
@@ -38,6 +39,51 @@ func DefaultNamespace(cluster *commonmodel.ClusterAccess, fallback string) strin
 	return cluster.Namespace
 }
 
+// ValidateUntrustedKubeconfig rejects exec plugins, auth providers, and host file references in untrusted kubeconfigs.
+func ValidateUntrustedKubeconfig(raw string) error {
+	decoded, err := DecodeKubeconfig(raw)
+	if err != nil {
+		return err
+	}
+
+	cfg, err := clientcmd.Load([]byte(decoded))
+	if err != nil {
+		return fmt.Errorf("invalid kubeconfig: %w", err)
+	}
+
+	for name, authInfo := range cfg.AuthInfos {
+		if authInfo == nil {
+			continue
+		}
+		if authInfo.Exec != nil {
+			return fmt.Errorf("kubeconfig user %q must not use exec auth plugin", name)
+		}
+		if authInfo.AuthProvider != nil {
+			return fmt.Errorf("kubeconfig user %q must not use auth-provider", name)
+		}
+		if authInfo.TokenFile != "" {
+			return fmt.Errorf("kubeconfig user %q must not reference tokenFile", name)
+		}
+		if authInfo.ClientCertificate != "" {
+			return fmt.Errorf("kubeconfig user %q must not reference client-certificate file", name)
+		}
+		if authInfo.ClientKey != "" {
+			return fmt.Errorf("kubeconfig user %q must not reference client-key file", name)
+		}
+	}
+
+	for name, cluster := range cfg.Clusters {
+		if cluster == nil {
+			continue
+		}
+		if cluster.CertificateAuthority != "" {
+			return fmt.Errorf("kubeconfig cluster %q must not reference certificate-authority file", name)
+		}
+	}
+
+	return nil
+}
+
 func ValidateClusterAccess(cluster *commonmodel.ClusterAccess) error {
 	if cluster == nil {
 		return errors.New("cluster access is required")
@@ -50,6 +96,11 @@ func ValidateClusterAccess(cluster *commonmodel.ClusterAccess) error {
 	// but honeybee must be the only source.
 	if cluster.Honeybee != nil && (hasKubeconfig || cluster.Tumblebug != nil) {
 		return errors.New("honeybee cluster reference cannot be combined with kubeconfig or tumblebug")
+	}
+	if hasKubeconfig {
+		if err := ValidateUntrustedKubeconfig(cluster.Kubeconfig); err != nil {
+			return err
+		}
 	}
 	if cluster.Tumblebug != nil {
 		if strings.TrimSpace(cluster.Tumblebug.NamespaceID) == "" ||
@@ -79,7 +130,14 @@ func ResolveKubeconfig(cluster *commonmodel.ClusterAccess) (string, error) {
 	if cluster.Tumblebug != nil {
 		return tumblebug.ResolveKubeconfig(cluster.Tumblebug.NamespaceID, cluster.Tumblebug.K8sClusterID)
 	}
-	return honeybee.ResolveKubeconfig(cluster.Honeybee.ConnectionID)
+	kc, err := honeybee.ResolveKubeconfig(cluster.Honeybee.ConnectionID)
+	if err != nil {
+		return "", err
+	}
+	if err := ValidateUntrustedKubeconfig(kc); err != nil {
+		return "", err
+	}
+	return kc, nil
 }
 
 func ValidateS3Access(s3 *commonmodel.S3Access) error {
