@@ -38,7 +38,8 @@ func ResolveKubeconfig(connID string) (string, error) {
 		return "", err
 	}
 
-	data, err := restcommon.GetHTTPRequest(base+"/honeybee/connection_info/"+connID, "", "")
+	hb := config.CMGrasshopperConfig.CMGrasshopper.Honeybee
+	data, err := restcommon.GetHTTPRequest(base+"/honeybee/connection_info/"+connID, hb.Username, hb.Password)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch connection info from cm-honeybee: %w", err)
 	}

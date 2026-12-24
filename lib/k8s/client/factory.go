@@ -32,6 +32,13 @@ func NewRESTConfig(cluster *commonmodel.ClusterAccess) (*rest.Config, error) {
 		return nil, fmt.Errorf("failed to parse kubeconfig: %w", err)
 	}
 
+	if cluster.Tumblebug == nil || strings.TrimSpace(cluster.Kubeconfig) != "" {
+		if cfg.ExecProvider != nil || cfg.AuthProvider != nil || cfg.BearerTokenFile != "" ||
+			cfg.CAFile != "" || cfg.CertFile != "" || cfg.KeyFile != "" {
+			return nil, fmt.Errorf("untrusted kubeconfig must not use exec, auth-provider, or host file references")
+		}
+	}
+
 	cfg.QPS = 50
 	cfg.Burst = 100
 	return cfg, nil

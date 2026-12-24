@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/subtle"
 	"fmt"
 	"net"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/cloud-barista/cm-grasshopper/pkg/api/rest/route"
 	"github.com/jollaman999/utils/logger"
 	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
 )
 
 const (
@@ -59,6 +61,36 @@ func New() *echo.Echo {
 	e := echo.New()
 
 	e.Use(middlewares.CustomLogger())
+
+	if config.IsAPIAuthEnabled() {
+		e.Use(middleware.BasicAuthWithConfig(middleware.BasicAuthConfig{
+			Skipper: func(c echo.Context) bool {
+				path := c.Path()
+				switch path {
+				case "/grasshopper/readyz",
+					"/grasshopper/api",
+					"/grasshopper/api/",
+					"/grasshopper/api/*",
+					"",
+					"/",
+					"/grasshopper",
+					"/grasshopper/":
+					return true
+				}
+				return strings.HasPrefix(c.Request().URL.Path, "/grasshopper/api/")
+			},
+			Validator: func(username, password string, _ echo.Context) (bool, error) {
+				expectedUser := config.CMGrasshopperConfig.CMGrasshopper.API.Username
+				expectedPass := config.CMGrasshopperConfig.CMGrasshopper.API.Password
+				if expectedUser == "" || expectedPass == "" {
+					return false, nil
+				}
+				userMatch := subtle.ConstantTimeCompare([]byte(username), []byte(expectedUser)) == 1
+				passMatch := subtle.ConstantTimeCompare([]byte(password), []byte(expectedPass)) == 1
+				return userMatch && passMatch, nil
+			},
+		}))
+	}
 
 	// Hide Echo Banner
 	e.HideBanner = true

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/cloud-barista/cm-grasshopper/lib/config"
@@ -51,7 +52,7 @@ func ResolveKubeconfig(nsID, k8sClusterID string) (string, error) {
 	}
 
 	tb := config.CMGrasshopperConfig.CMGrasshopper.Tumblebug
-	kubeconfigURL := fmt.Sprintf("%s/tumblebug/ns/%s/k8sCluster/%s/kubeconfig", base, nsID, k8sClusterID)
+	kubeconfigURL := fmt.Sprintf("%s/tumblebug/ns/%s/k8sCluster/%s/kubeconfig", base, url.PathEscape(nsID), url.PathEscape(k8sClusterID))
 	data, err := restcommon.GetHTTPRequest(kubeconfigURL, tb.Username, tb.Password)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch kubeconfig from cb-tumblebug: %w", err)
@@ -91,7 +92,7 @@ func ResolveKubeconfig(nsID, k8sClusterID string) (string, error) {
 // exec stanza that fetches a bearer token from cb-tumblebug. It returns true if at least one
 // user was rewritten (i.e. the kubeconfig was exec-plugin based).
 func rewriteExecToBroker(cfg *clientcmdapi.Config, base, nsID, k8sClusterID, user, pass string) bool {
-	tokenURL := fmt.Sprintf("%s/tumblebug/ns/%s/k8sCluster/%s/token", base, nsID, k8sClusterID)
+	tokenURL := fmt.Sprintf("%s/tumblebug/ns/%s/k8sCluster/%s/token", base, url.PathEscape(nsID), url.PathEscape(k8sClusterID))
 
 	// cb-tumblebug wraps the ExecCredential under an "execCredential" key, but client-go
 	// expects the bare ExecCredential object on stdout, so unwrap it with jq.

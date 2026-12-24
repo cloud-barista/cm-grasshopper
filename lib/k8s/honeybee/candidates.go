@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cloud-barista/cm-grasshopper/lib/config"
 	restcommon "github.com/cloud-barista/cm-grasshopper/pkg/api/rest/common"
 	veleromodel "github.com/cloud-barista/cm-grasshopper/pkg/api/rest/model/velero"
 	softwaremodel "github.com/cloud-barista/cm-grasshopper/smdl"
@@ -35,8 +36,9 @@ func FetchCandidates(sgID, connID string) (*veleromodel.CandidatesResponse, erro
 		return nil, err
 	}
 
+	hb := config.CMGrasshopperConfig.CMGrasshopper.Honeybee
 	data, err := restcommon.GetHTTPRequest(base+"/honeybee/source_group/"+url.PathEscape(sgID)+
-		"/connection_info/"+url.PathEscape(connID)+"/software/refined", "", "")
+		"/connection_info/"+url.PathEscape(connID)+"/software/refined", hb.Username, hb.Password)
 	if err != nil {
 		return nil, refinedFetchError(err)
 	}
